@@ -3,7 +3,7 @@
 # protocol's with "kitty"), Up held with X's repeat (660 ms, then 40 ms) or
 # kitty's press and release, a click and a move of the mouse, a resize to
 # 120x40, two seconds of not reading (the pty fills: frames must be dropped,
-# not the game stopped), then Ctrl-C. Checked: the alternate screen and the
+# not the game stopped), then Ctrl-C (CSI 99;5u under kitty). Checked: the alternate screen and the
 # frames, Doom's key and mouse events (-termdebug), a whole redraw after the
 # resize, frames again after the stall, a clean exit, everything turned off
 # and the terminal cooked again. Run from a scratch directory.
@@ -54,7 +54,7 @@ frames_before = out.count(b'\x1b[?2026l')
 pump(2.0, read=False)                        # not reading: the pty fills
 pump(1.5)
 frames_after = out.count(b'\x1b[?2026l')
-send(b'\x03')
+send(b'\x1b[99;5u' if kitty else b'\x03')        # Ctrl-C, as each kind of terminal sends it
 t_c = time.time(); status = None
 while time.time() - t_c < 8 and status is None:
     pump(0.05)
