@@ -26,6 +26,8 @@ static int iterm;                       // -term with no -termout: played in thi
 int  dgt_open(void);
 void dgt_frame(unsigned char *pixels, int *pal);
 int  dgt_key(int *pressed, unsigned char *key);
+void dg_hud(char *b, int fps);
+static char hud[256];
 static FILE *gridf, *rawf;
 
 static void term_end(void) {
@@ -71,6 +73,8 @@ void DG_DrawFrame() {}
 void DG_DrawFrame8(unsigned char *pixels, int *pal) {
     if (iterm) { dgt_frame(pixels, pal); return; }
     if (!term) return;
+    dg_hud(hud, 0 - 1);
+    termfb_hud(hud);
     if (termfb_frame(pixels, 320, 200, pal) < 0) { fprintf(stderr, "doom: termfb: write failed\n"); exit(1); }
     if (gridf) fwrite(termfb_grid(), 2, tcols * (trows - TF_HUD), gridf);
     if (rawf) { fwrite(pixels, 1, 320 * 200, rawf); fwrite(pal, 4, 256, rawf); }

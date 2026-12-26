@@ -13,7 +13,9 @@
 // connection gone). A frame is drawn only when the terminal has room for it
 // (select says writable), at most 35 a second (Doom's tics): a slow link
 // costs frames, not lag. With no sound card to reach over ssh, -term plays
-// without sound (-nosound).
+// without sound (-nosound). The view is the whole screen (screenblocks 11,
+// put back before the config is saved) and the bottom row is a text HUD:
+// health, armour, ammo, keys, the level and the frames a second.
 //
 //   -termsize COLSxROWS   at most this much of the terminal (160x50)
 //   -termfps N            at most N frames a second (35)
@@ -37,12 +39,17 @@
 #include "doomgeneric.h"
 #include "doomkeys.h"
 #include "d_event.h"
+#include "doomstat.h"
+#include "d_items.h"
+#include "i_system.h"
+#include "r_main.h"
 #include "m_argv.h"
 #include "termfb.h"
 #include "termin.h"
 
 int dg_dkey(int code);                  // dg-keys.c
 extern int mousebfire, mousebforward;   // m_controls.c
+extern int screenblocks, detailLevel;   // m_menu.c
 
 enum { KQ = 64, IB = 512 };
 
@@ -54,6 +61,8 @@ static int kq[KQ], kh, kt;
 static uint32_t last;
 static unsigned char ib[IB];
 static FILE *dbg;
+static int blocks0 = 0 - 1, nframes, fps, fpsat;
+static char hud[256];
 
 static void out(char *s) {
     int n, k;
@@ -150,6 +159,31 @@ static void pump(void) {
     while (termin_next(&e, (int)plat_ms()) != TI_NONE) handle(&e);
 }
 
+// The HUD row's line: what Doom's status bar shows, as text, while a level
+// is played (empty otherwise), and the frames a second when FPS >= 0
+static char *ammo_name[4] = { "BULL", "SHEL", "CELL", "RCKT" };
+void dg_hud(char *b, int fps) {
+    player_t *p;
+    int am, n;
+    b[0] = 0;
+    if (gamestate != GS_LEVEL) return;
+    p = &players[consoleplayer];
+    am = weaponinfo[p->readyweapon].ammo;
+    n = sprintf(b, " HEALTH %d%%  ARMOR %d%%  ", p->health, p->armorpoints);
+    if (am >= 0 && am < 4) n += sprintf(b + n, "AMMO %d %s  ", p->ammo[am], ammo_name[am]);
+    n += sprintf(b + n, "KEYS %s%s%s  ", p->cards[it_bluecard] || p->cards[it_blueskull] ? "B" : "-",
+                 p->cards[it_yellowcard] || p->cards[it_yellowskull] ? "Y" : "-",
+                 p->cards[it_redcard] || p->cards[it_redskull] ? "R" : "-");
+    if (gamemode == commercial) n += sprintf(b + n, "MAP%02d", gamemap);
+    else n += sprintf(b + n, "E%dM%d", gameepisode, gamemap);
+    if (fps >= 0) sprintf(b + n, "  %d fps", fps);
+}
+
+// Doom's screen size as it was before -term made it the whole view: back
+// before the config is saved (I_AtExit's run last-registered first, and
+// M_SaveDefaults was registered at start-up)
+static void blocks_back(void) { if (blocks0 >= 0) screenblocks = blocks0; }
+
 // with -nosound in Doom's arguments: there is no sound card at the far end
 static void nosound(void) {
     char **a;
@@ -216,13 +250,24 @@ void dgt_frame(unsigned char *pixels, int *pal) {
     uint32_t now;
     if (quit) exit(0);
     if (winch) { winch = 0; size(); termfb_resize(cols, rows); }
+    // the whole view, no status bar: the HUD row says what it said
+    if (blocks0 < 0) {
+        blocks0 = screenblocks;
+        screenblocks = 11;
+        R_SetViewSize(screenblocks, detailLevel);
+        I_AtExit(blocks_back, true);
+    }
     now = plat_ms();
     if (now - last < (uint32_t)fpsms) return;
     // a frame only when the terminal has room for one: dropped, never queued
     FD_ZERO(&w); FD_SET(1, &w);
     tv.tv_sec = 0; tv.tv_usec = 0;
     if (select(2, 0, &w, 0, &tv) <= 0) return;
+    if (now - fpsat >= 1000) { fps = nframes; nframes = 0; fpsat = now; }
+    dg_hud(hud, fps);
+    termfb_hud(hud);
     if (termfb_frame(pixels, 320, 200, pal) < 0) exit(0);    // the terminal has gone
+    ++nframes;
     last = now;
 }
 

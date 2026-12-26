@@ -55,13 +55,16 @@ pump(2.0, read=False)                        # not reading: the pty fills
 pump(1.5)
 frames_after = out.count(b'\x1b[?2026l')
 send(b'\x03')
-pump(1.5)
-try:
-    wpid, status = os.waitpid(pid, os.WNOHANG)
-    if wpid == 0:
-        bad.append('still running after Ctrl-C'); os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0); status = -1
-except ChildProcessError:
-    status = 0
+t_c = time.time(); status = None
+while time.time() - t_c < 8 and status is None:
+    pump(0.05)
+    wpid, st = os.waitpid(pid, os.WNOHANG)
+    if wpid: status = st
+quit_s = time.time() - t_c
+if status is None:
+    bad.append('still running 8 s after Ctrl-C'); os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0); status = -1
+elif quit_s > 1.0:
+    bad.append(f'ended {quit_s:.2f} s after Ctrl-C')
 attrs = termios.tcgetattr(fd)
 lflag = attrs[3]
 
@@ -77,6 +80,7 @@ for m in [b'\x1b[?1049l', b'\x1b[?1003l', b'\x1b[?1006l', b'\x1b[<u', b'\x1b[?25
     check(m in tail, f'{m!r} not sent at the end')
 check(lflag & termios.ICANON and lflag & termios.ECHO, 'the terminal was not cooked again')
 check(b'\x1b[?1003h' in out and b'\x1b[?1006h' in out, 'the mouse was not asked for')
+check(b' HEALTH ' in out and b' fps' in out, 'no HUD row')
 if kitty: check(b'\x1b[>11u' in out, 'kitty flags not pushed after its answer')
 dbg = open('dbg.txt').read().split('\n')
 ups = [l for l in dbg if l.endswith(f'key {UP} down') or l.endswith(f'key {UP} up')]
@@ -100,7 +104,7 @@ else:
 mice = [l for l in dbg if ' mouse ' in l]
 check(any(l.endswith('mouse 1 0') for l in mice), f'no left click: {mice}')
 check(any(l.endswith('mouse 0 128') for l in mice), f'no turn of 2 cells (128): {mice}')
-print(f"termpty: {'kitty' if kitty else 'X repeat'}: {len(out)} bytes, {frames_after} frames, resize redraw {n_clear}->{n_clear2}, exit {status}")
+print(f"termpty: {'kitty' if kitty else 'X repeat'}: {len(out)} bytes, {frames_after} frames, resize redraw {n_clear}->{n_clear2}, exit {status} {quit_s:.2f} s after Ctrl-C")
 if bad:
     for b in bad: print('termpty: FAIL:', b)
     sys.exit(1)
