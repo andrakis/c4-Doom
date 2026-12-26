@@ -30,10 +30,11 @@ PHONY += doom-objs
 # ... and by gcc for the host, with no display and no sound (dg-host.c):
 # the reference test-doom holds the c4lc build to. 32-bit, as the c4lc
 # build is; the 64-bit build plays demo1 differently.
+# With c4's termfb (games/common), for -term (dg-host.c).
 DOOM_HOST_SRCS := $(filter-out $(DOOM)/dg-gui.c $(DOOM)/dg-snd.c $(DOOM)/dg-c4ix.c $(DOOM)/dg-bare.c, \
-                  $(wildcard $(DOOM)/*.c))
-doom-host: $(DOOM_HOST_SRCS) $(wildcard $(DOOM)/*.h $(DOOM)/c4/*.h)
-	gcc -m32 -O2 -std=gnu99 -w -DC4DOOM -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -I$(DOOM) -o $@ $(DOOM_HOST_SRCS) -lm
+                  $(wildcard $(DOOM)/*.c)) games/common/termfb.c
+doom-host: $(DOOM_HOST_SRCS) $(wildcard $(DOOM)/*.h $(DOOM)/c4/*.h) games/common/termfb.h
+	gcc -m32 -O2 -std=gnu99 -w -DC4DOOM -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -I$(DOOM) -Igames/common -o $@ $(DOOM_HOST_SRCS) -lm
 
 # The data, which is not in the repository: data/doom1.wad, the shareware
 # package as it was distributed, checked by its SHA-256. c4's
@@ -91,6 +92,22 @@ test-doom: doom-data doom-host c4bb-images test-libc-bare .doom/test/acceltest.c
 	@rm -rf .doom_t
 	@echo "test-doom: OK"
 PHONY += test-doom
+
+# test-doom-term: demo3 through c4's termfb (games/common/termfb.c), as
+# `doom -term` sends it to a terminal, on the gcc build at 80x25 and 160x50:
+# each stream played back by a small terminal (termfb-decode.mjs) and held,
+# frame by frame, to the cells termfb meant, and the frames' checksum the
+# same as without -term. Seconds.
+test-doom-term: doom-data doom-host
+	@rm -rf .doom_term && mkdir -p .doom_term
+	@cd .doom_term && cp ../games/doom/data/doom1.wad . && for s in 80x25 160x50; do \
+	   ../doom-host -iwad doom1.wad -timedemo demo3 -nosound -term -termsize $$s -termout s.bin -termgrid g.bin 2>/dev/null \
+	     | grep -E '^(timedemo|termfb)' > $$s.txt; cat $$s.txt; \
+	   grep -q '^timedemo: demo3: 2173 frames, checksum 01914fe7' $$s.txt || { echo "test-doom-term: $$s: the frames differ"; exit 1; }; \
+	   node ../games/common/tests/termfb-decode.mjs s.bin g.bin $${s%x*} $${s#*x} || exit 1; done
+	@rm -rf .doom_term
+	@echo "test-doom-term: OK"
+PHONY += test-doom-term
 
 GAME_OBJS  += doom-objs
 GAME_TESTS += test-doom

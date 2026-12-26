@@ -1,16 +1,70 @@
 // dg-host.c -- the port's platform on a host, built with gcc (make
 // doom-host): no window and no sound. The reference the c4lc build is
 // held to: a -timedemo's frames are checksummed (dg-sum.c).
+//
+// With -term the frames also go through c4's termfb (games/common), as
+// `doom -term` sends them to a terminal: -termsize COLSxROWS (80x25), to
+// -termout FILE (else stdout), -termgrid FILE the cells each frame meant
+// (two bytes a cell, for the decoder test), -termraw FILE the frames
+// themselves (320x200 pixels and 256 palette words each, for
+// termfb-bench), -termpoint one sample a pixel. At the end a line of the
+// frames' sizes (termfb_report).
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/time.h>
 #include "doomgeneric.h"
+#include "m_argv.h"
+#include "termfb.h"
 
-void DG_Init() {}
+static int term, tcols = 80, trows = 25;
+static FILE *gridf, *rawf;
+
+static void term_end(void) {
+    termfb_close();
+    termfb_report("doom");
+    if (gridf) fclose(gridf);
+    if (rawf) fclose(rawf);
+}
+
+void DG_Init() {
+    int p, fd;
+    if (!M_CheckParm("-term")) return;
+    if ((p = M_CheckParmWithArgs("-termsize", 1)) && sscanf(myargv[p + 1], "%dx%d", &tcols, &trows) != 2) {
+        fprintf(stderr, "doom: -termsize COLSxROWS\n");
+        exit(1);
+    }
+    fd = 1;
+    if ((p = M_CheckParmWithArgs("-termout", 1)) && (fd = open(myargv[p + 1], O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
+        perror(myargv[p + 1]);
+        exit(1);
+    }
+    if ((p = M_CheckParmWithArgs("-termgrid", 1)) && !(gridf = fopen(myargv[p + 1], "wb"))) {
+        perror(myargv[p + 1]);
+        exit(1);
+    }
+    if ((p = M_CheckParmWithArgs("-termraw", 1)) && !(rawf = fopen(myargv[p + 1], "wb"))) {
+        perror(myargv[p + 1]);
+        exit(1);
+    }
+    if (!termfb_init(fd, tcols, trows, TF_STATS | (M_CheckParm("-termpoint") ? TF_POINT : 0))) {
+        fprintf(stderr, "doom: termfb: no memory\n");
+        exit(1);
+    }
+    term = 1;
+    atexit(term_end);
+}
+
 void DG_DrawFrame() {}
-void DG_DrawFrame8(unsigned char *pixels, int *pal) { (void)pixels; (void)pal; }
+void DG_DrawFrame8(unsigned char *pixels, int *pal) {
+    if (!term) return;
+    if (termfb_frame(pixels, 320, 200, pal) < 0) { fprintf(stderr, "doom: termfb: write failed\n"); exit(1); }
+    if (gridf) fwrite(termfb_grid(), 2, tcols * (trows - TF_HUD), gridf);
+    if (rawf) { fwrite(pixels, 1, 320 * 200, rawf); fwrite(pal, 4, 256, rawf); }
+}
 void plat_sleep(uint32_t ms) { usleep(ms * 1000); }
 uint32_t plat_ms(void) {
     struct timeval tv;
