@@ -8,7 +8,8 @@
 // (two bytes a cell, for the decoder test), -termraw FILE the frames
 // themselves (320x200 pixels and 256 palette words each, for
 // termfb-bench), -termpoint one sample a pixel. At the end a line of the
-// frames' sizes (termfb_report).
+// frames' sizes (termfb_report). -term without -termout plays in this
+// terminal, as `doom -term` does on C4IX (dg-term.c).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,10 @@
 #include "termfb.h"
 
 static int term, tcols = 80, trows = 25;
+static int iterm;                       // -term with no -termout: played in this terminal (dg-term.c)
+int  dgt_open(void);
+void dgt_frame(unsigned char *pixels, int *pal);
+int  dgt_key(int *pressed, unsigned char *key);
 static FILE *gridf, *rawf;
 
 static void term_end(void) {
@@ -33,6 +38,10 @@ static void term_end(void) {
 void DG_Init() {
     int p, fd;
     if (!M_CheckParm("-term")) return;
+    if (!M_CheckParm("-termout")) {
+        if (!(iterm = dgt_open())) { fprintf(stderr, "doom: -term: there is no terminal here\n"); exit(1); }
+        return;
+    }
     if ((p = M_CheckParmWithArgs("-termsize", 1)) && sscanf(myargv[p + 1], "%dx%d", &tcols, &trows) != 2) {
         fprintf(stderr, "doom: -termsize COLSxROWS\n");
         exit(1);
@@ -60,6 +69,7 @@ void DG_Init() {
 
 void DG_DrawFrame() {}
 void DG_DrawFrame8(unsigned char *pixels, int *pal) {
+    if (iterm) { dgt_frame(pixels, pal); return; }
     if (!term) return;
     if (termfb_frame(pixels, 320, 200, pal) < 0) { fprintf(stderr, "doom: termfb: write failed\n"); exit(1); }
     if (gridf) fwrite(termfb_grid(), 2, tcols * (trows - TF_HUD), gridf);
@@ -71,7 +81,7 @@ uint32_t plat_ms(void) {
     gettimeofday(&tv, NULL);
     return tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
-int DG_GetKey(int *pressed, unsigned char *key) { (void)pressed; (void)key; return 0; }
+int DG_GetKey(int *pressed, unsigned char *key) { return iterm ? dgt_key(pressed, key) : 0; }
 void DG_SetWindowTitle(const char *title) { (void)title; }
 
 int main(int argc, char **argv) {

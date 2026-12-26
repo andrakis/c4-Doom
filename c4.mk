@@ -9,7 +9,7 @@
 # .doom/plat). build-images.sh links them: against C4IX's libc, and whole
 # with the bare libc of wolf3d-bare-objs.
 DOOM       := games/doom
-DOOM_PLAT  := dg-host dg-c4ix dg-bare
+DOOM_PLAT  := dg-host dg-c4ix dg-bare dg-term
 DOOM_UNITS := $(filter-out $(DOOM_PLAT),$(patsubst $(DOOM)/%.c,%,$(wildcard $(DOOM)/*.c)))
 DOOM_HDRS  := $(wildcard $(DOOM)/*.h $(DOOM)/c4inc/*.h $(DOOM)/c4/*.h) \
               $(wildcard src/c4ix/libc/include/*.h src/c4ix/libc/include/sys/*.h) \
@@ -17,12 +17,17 @@ DOOM_HDRS  := $(wildcard $(DOOM)/*.h $(DOOM)/c4inc/*.h $(DOOM)/c4/*.h) \
               libjs/guest/snd.h libjs/guest/snd.c libjs/guest/accel.h
 DOOM_CC    := $(call lc32,-c 400000) -O $(IMG_G) -mfuse -fno-builtin -c -conforming \
               -D C4DOOM -D FEATURE_SOUND -I $(DOOM)/c4inc -I src/c4ix/libc/include \
-              -I src/c4ix/include -I libjs/guest -I $(DOOM)
-doom-objs: $(DOOM_UNITS:%=.doom/%.c4o) .doom/plat/dg-c4ix.c4o .doom/plat/dg-bare.c4o
+              -I src/c4ix/include -I libjs/guest -I $(DOOM) -I games/common
+doom-objs: $(DOOM_UNITS:%=.doom/%.c4o) .doom/plat/dg-c4ix.c4o .doom/plat/dg-bare.c4o \
+           .doom/plat/dg-term.c4o .doom/plat/termfb.c4o .doom/plat/termin.c4o
 .doom/%.c4o: $(DOOM)/%.c $(DOOM_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .doom/plat
 	$(DOOM_CC) $< $@ > /dev/null
 .doom/plat/%.c4o: $(DOOM)/%.c $(DOOM_HDRS) $(C4LC_LISP) .img_g | $(LC32_BIN)
+	@mkdir -p .doom/plat
+	$(DOOM_CC) $< $@ > /dev/null
+# C4IX's -term (dg-term.c) with c4's termfb and termin (games/common)
+.doom/plat/term%.c4o: games/common/term%.c games/common/term%.h $(C4LC_LISP) .img_g | $(LC32_BIN)
 	@mkdir -p .doom/plat
 	$(DOOM_CC) $< $@ > /dev/null
 PHONY += doom-objs
@@ -30,10 +35,10 @@ PHONY += doom-objs
 # ... and by gcc for the host, with no display and no sound (dg-host.c):
 # the reference test-doom holds the c4lc build to. 32-bit, as the c4lc
 # build is; the 64-bit build plays demo1 differently.
-# With c4's termfb (games/common), for -term (dg-host.c).
+# With c4's termfb and termin (games/common), for -term (dg-host.c, dg-term.c).
 DOOM_HOST_SRCS := $(filter-out $(DOOM)/dg-gui.c $(DOOM)/dg-snd.c $(DOOM)/dg-c4ix.c $(DOOM)/dg-bare.c, \
-                  $(wildcard $(DOOM)/*.c)) games/common/termfb.c
-doom-host: $(DOOM_HOST_SRCS) $(wildcard $(DOOM)/*.h $(DOOM)/c4/*.h) games/common/termfb.h
+                  $(wildcard $(DOOM)/*.c)) games/common/termfb.c games/common/termin.c
+doom-host: $(DOOM_HOST_SRCS) $(wildcard $(DOOM)/*.h $(DOOM)/c4/*.h) games/common/termfb.h games/common/termin.h
 	gcc -m32 -O2 -std=gnu99 -w -DC4DOOM -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE -I$(DOOM) -Igames/common -o $@ $(DOOM_HOST_SRCS) -lm
 
 # The data, which is not in the repository: data/doom1.wad, the shareware
@@ -97,7 +102,10 @@ PHONY += test-doom
 # `doom -term` sends it to a terminal, on the gcc build at 80x25 and 160x50:
 # each stream played back by a small terminal (termfb-decode.mjs) and held,
 # frame by frame, to the cells termfb meant, and the frames' checksum the
-# same as without -term. Seconds.
+# same as without -term. Then `doom -term` itself (dg-term.c) in a pty, as a
+# terminal with X's repeat and as one with the kitty protocol (c4/termpty.py):
+# its key and mouse events, a resize, a stall, Ctrl-C and the terminal given
+# back. Under half a minute.
 test-doom-term: doom-data doom-host
 	@rm -rf .doom_term && mkdir -p .doom_term
 	@cd .doom_term && cp ../games/doom/data/doom1.wad . && for s in 80x25 160x50; do \
@@ -105,6 +113,7 @@ test-doom-term: doom-data doom-host
 	     | grep -E '^(timedemo|termfb)' > $$s.txt; cat $$s.txt; \
 	   grep -q '^timedemo: demo3: 2173 frames, checksum 01914fe7' $$s.txt || { echo "test-doom-term: $$s: the frames differ"; exit 1; }; \
 	   node ../games/common/tests/termfb-decode.mjs s.bin g.bin $${s%x*} $${s#*x} || exit 1; done
+	@cd .doom_term && python3 ../$(DOOM)/c4/termpty.py ../doom-host doom1.wad && python3 ../$(DOOM)/c4/termpty.py ../doom-host doom1.wad kitty
 	@rm -rf .doom_term
 	@echo "test-doom-term: OK"
 PHONY += test-doom-term

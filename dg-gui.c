@@ -6,7 +6,8 @@
 // (dg-sum.c), and the host scales them to 640x480: 2x across and 2.4x
 // down, the 4:3 shape a VGA monitor gave them. On C4IX, with -window or
 // when a program that does not give way has the display, they go to the
-// Terminal window the game was started from instead (dg-c4ix.c). Keys come from the
+// Terminal window the game was started from instead (dg-c4ix.c); with -term,
+// or over ssh, as text in the terminal itself (dg-term.c). Keys come from the
 // display's event ring, as Doom's own key codes (doomkeys.h): Ctrl fires,
 // Space opens, Alt strafes and Shift runs, as the original's defaults
 // have it. Time is the machine's (TIME); a sleep is a USLP, which on C4IX
@@ -30,11 +31,16 @@ void dg_win_draw(unsigned char *pixels, int *pal);
 int  dg_win_key(int *code, int *down);
 void dg_win_close(void);
 void dg_sound_init(void);               // dg-snd.c
+int  dgt_wanted(void);                  // dg-term.c: a terminal (C4IX; dg-bare.c: none)
+int  dgt_open(void);
+void dgt_frame(unsigned char *pixels, int *pal);
+int  dgt_key(int *pressed, unsigned char *key);
 
 enum { W = 640, H = 480, RING = 65536, KQ = 64 };
 
 static int on;                          // the display is ours
 static int win;                         // or the game plays in a window
+static int term;                        // or in a terminal (dg-term.c)
 static int *ring;
 static int kq[KQ];                      // keys waiting: (pressed << 8) | Doom's code
 static int kh, kt;
@@ -56,9 +62,21 @@ static int dg_window(void) {
 }
 
 void DG_Init() {
+    int t;
+    // -term, or started over ssh: in the terminal (dg-term.c), unless a window
+    // is asked for
+    t = M_CheckParm("-term") || M_CheckParm("--term");
+    if (t || (dgt_wanted() && !M_CheckParm("-window") && !M_CheckParm("--window"))) {
+        if ((term = dgt_open())) return;
+        if (t) { printf("doom: -term: there is no terminal here\n"); exit(1); }
+    }
     if (M_CheckParm("-timedemo") && !M_CheckParm("-show") && !M_CheckParm("--show")) return;
     if ((M_CheckParm("-window") || M_CheckParm("--window")) && dg_window()) return;
-    if (!gui_present()) { printf("doom: this machine has no display\n"); return; }
+    if (!gui_present()) {
+        if ((term = dgt_open())) return;
+        printf("doom: this machine has no display\n");
+        return;
+    }
     if (!dg_take()) {
         if (dg_window()) { printf("doom: a program has the display; playing in the window\n"); return; }
         printf("doom: a program has the display\n");
@@ -76,63 +94,25 @@ void DG_Init() {
 void DG_DrawFrame() {}
 
 void DG_DrawFrame8(unsigned char *pixels, int *pal) {
+    if (term) { dgt_frame(pixels, pal); return; }
     if (win) { dg_win_draw(pixels, pal); return; }
     if (!on) return;
     gui_blit8(0, 0, 320, 200, (char *)pixels, 320, pal, W, H);
     gui_show();
 }
 
-// a browser keyCode as Doom names the key, 0 for one it has no use for
-static int dkey(int code) {
-    if (code >= 65 && code <= 90) return code + 32;     // letters, lower case
-    if (code >= 48 && code <= 57) return code;          // digits
-    if (code >= 112 && code <= 121) return 0x80 + 0x3b + (code - 112);   // F1-F10
-    switch (code) {
-    case 122: return KEY_F11;
-    case 123: return KEY_F12;
-    case 37: return KEY_LEFTARROW;
-    case 38: return KEY_UPARROW;
-    case 39: return KEY_RIGHTARROW;
-    case 40: return KEY_DOWNARROW;
-    case 13: return KEY_ENTER;
-    case 27: return KEY_ESCAPE;
-    case 9: return KEY_TAB;
-    case 8: return KEY_BACKSPACE;
-    case 17: return KEY_FIRE;
-    case 32: return KEY_USE;
-    case 16: return KEY_RSHIFT;
-    case 18: return KEY_RALT;
-    case 19: return KEY_PAUSE;
-    case 61: case 187: return KEY_EQUALS;
-    case 173: case 189: return KEY_MINUS;
-    case 188: return ',';
-    case 190: return '.';
-    case 191: return '/';
-    case 186: return ';';
-    case 222: return '\'';
-    case 219: return '[';
-    case 221: return ']';
-    case 220: return '\\';
-    case 192: return '`';
-    case 36: return KEY_HOME;
-    case 35: return KEY_END;
-    case 33: return KEY_PGUP;
-    case 34: return KEY_PGDN;
-    case 45: return KEY_INS;
-    case 46: return KEY_DEL;
-    }
-    return 0;
-}
+int dg_dkey(int code);                  // dg-keys.c
 
 static void dg_queue(int code, int down) {
     int k;
-    if (!(k = dkey(code)) || (kt + 1) % KQ == kh) return;
+    if (!(k = dg_dkey(code)) || (kt + 1) % KQ == kh) return;
     kq[kt] = (down ? 256 : 0) | k;
     kt = (kt + 1) % KQ;
 }
 
 int DG_GetKey(int *pressed, unsigned char *key) {
     int ev[4], k, code, down;
+    if (term) return dgt_key(pressed, key);
     // the window closed: the game ends, as it does when it is quit
     while (win && (k = dg_win_key(&code, &down)) != 0) {
         if (k < 0) exit(0);

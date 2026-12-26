@@ -1,0 +1,237 @@
+// dg-term.c -- Doom in a terminal: `doom -term`, and by itself when it is
+// started over ssh (helios ~/gate/plans/plan-termgame.md). The frames go out
+// through c4's termfb (games/common/termfb.c) as 256-colour half blocks, the
+// cells that changed only; the keys and the mouse come in through c4's
+// termin (games/common/termin.c): exact where the terminal reports keys let
+// go (the kitty keyboard protocol; Windows Terminal's win32-input-mode with
+// -termw32), and guessed from auto-repeat where it does not.
+//
+// The terminal is put raw, onto its alternate screen, the cursor hidden and
+// the mouse reported (any motion, SGR form, in pixels where it can), and is
+// given all of that back at the end however the game ends: quit from the
+// menu, Ctrl-C (a byte here, code 3 from termin), SIGTERM or SIGHUP (the ssh
+// connection gone). A frame is drawn only when the terminal has room for it
+// (select says writable), at most 35 a second (Doom's tics): a slow link
+// costs frames, not lag. With no sound card to reach over ssh, -term plays
+// without sound (-nosound).
+//
+//   -termsize COLSxROWS   at most this much of the terminal (160x50)
+//   -termfps N            at most N frames a second (35)
+//   -termpoint            one sample a pixel (termfb's TF_POINT)
+//   -termw32              ask for win32-input-mode (Windows Terminal)
+//   -termdebug FILE       each key and mouse event Doom is given, with its ms (tests)
+//
+// C4IX's and the gcc build's platform (C4IX's libc and POSIX both have
+// termios, select, TIOCGWINSZ and signals); the bare machine and C4DOS have
+// no terminal, and dg-bare.c's dgt_open says so.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <termios.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
+#include "doomgeneric.h"
+#include "doomkeys.h"
+#include "d_event.h"
+#include "m_argv.h"
+#include "termfb.h"
+#include "termin.h"
+
+int dg_dkey(int code);                  // dg-keys.c
+extern int mousebfire, mousebforward;   // m_controls.c
+
+enum { KQ = 64, IB = 512 };
+
+static struct termios saved;
+static int raw_on, on, cols, rows, capc = 160, capr = 50, fpsms = 28, flags;
+static int pix, lastx = 0 - 1, buttons;
+static volatile int winch, quit;
+static int kq[KQ], kh, kt;
+static uint32_t last;
+static unsigned char ib[IB];
+static FILE *dbg;
+
+static void out(char *s) {
+    int n, k;
+    n = strlen(s);
+    while (n > 0 && (k = write(1, s, n)) > 0) { s += k; n -= k; }
+}
+
+static void onwinch(int s) { (void)s; winch = 1; }
+static void onquit(int s) { (void)s; quit = 1; }
+
+static void size(void) {
+    struct winsize w;
+    cols = 80; rows = 25;
+    if (ioctl(1, TIOCGWINSZ, &w) == 0 && w.ws_col > 0 && w.ws_row > 0) { cols = w.ws_col; rows = w.ws_row; }
+    if (cols > capc) cols = capc;
+    if (rows > capr) rows = capr;
+}
+
+void dgt_close(void) {
+    if (!on) return;
+    on = 0;
+    termfb_close();
+    out("\033[<u\033[?9001l\033[?1016l\033[?1006l\033[?1003l\033[?1049l\033[0m\033[?25h");
+    tcdrain(1);
+    if (raw_on) tcsetattr(0, TCSANOW, &saved);
+    raw_on = 0;
+}
+
+static void queue(int down, int k) {
+    if (!k || (kt + 1) % KQ == kh) return;
+    if (dbg) { fprintf(dbg, "%u key %d %s\n", (unsigned)plat_ms(), k, down ? "down" : "up"); fflush(dbg); }
+    kq[kt] = (down ? 256 : 0) | k;
+    kt = (kt + 1) % KQ;
+}
+
+static void post_mouse(int dx) {
+    event_t ev;
+    ev.type = ev_mouse;
+    ev.data1 = buttons;
+    ev.data2 = dx;
+    ev.data3 = 0;                       // no walking by the mouse: it turns only
+    if (dbg) { fprintf(dbg, "%u mouse %d %d\n", (unsigned)plat_ms(), buttons, dx); fflush(dbg); }
+    D_PostEvent(&ev);
+}
+
+// a terminal's button (0 left, 1 middle, 2 right) as the bit of Doom's mouse
+// buttons its binding wants: left fires, right walks forward
+static int bit(int b) {
+    if (b == 0) return 1 << mousebfire;
+    if (b == 2) return 1 << mousebforward;
+    return 0;
+}
+
+static void handle(struct ti_ev *e) {
+    int k;
+    if (e->type == TI_KEY) {
+        if (e->code == 3) { quit = 1; return; }
+        if (e->code == 70) k = KEY_FIRE;            // F fires (Ctrl is no key on most terminals)
+        else if (e->code == 69) k = KEY_USE;        // E opens, as Space does
+        else k = dg_dkey(e->code);
+        queue(e->down, k);
+        return;
+    }
+    if (e->type == TI_MOUSE) {
+        if (e->wheel) return;
+        if (e->button >= 0) {
+            if (e->down) buttons |= bit(e->button); else buttons &= ~bit(e->button);
+            post_mouse(0);
+            return;
+        }
+        if (lastx >= 0 && e->x != lastx) post_mouse((e->x - lastx) * (pix ? 4 : 64));
+        lastx = e->x;
+        return;
+    }
+    if (e->type == TI_KITTY) {                       // the terminal knows the kitty protocol: ask for its events
+        out("\033[>11u");
+        if (dbg) { fprintf(dbg, "%u kitty\n", (unsigned)plat_ms()); fflush(dbg); }
+    }
+    if (e->type == TI_MODE && e->code == 1016) pix = e->down == 1;
+}
+
+static void pump(void) {
+    fd_set r;
+    struct timeval tv;
+    struct ti_ev e;
+    int n;
+    while (1) {
+        FD_ZERO(&r); FD_SET(0, &r);
+        tv.tv_sec = 0; tv.tv_usec = 0;
+        if (select(1, &r, 0, 0, &tv) <= 0) break;
+        if ((n = read(0, ib, IB)) <= 0) break;
+        termin_feed(ib, n, (int)plat_ms());
+    }
+    while (termin_next(&e, (int)plat_ms()) != TI_NONE) handle(&e);
+}
+
+// with -nosound in Doom's arguments: there is no sound card at the far end
+static void nosound(void) {
+    char **a;
+    int i;
+    if (M_CheckParm("-nosound")) return;
+    if (!(a = (char **)malloc((myargc + 2) * sizeof(char *)))) return;
+    i = 0;
+    while (i < myargc) { a[i] = myargv[i]; ++i; }
+    a[i++] = "-nosound";
+    a[i] = 0;
+    myargv = a;
+    myargc = i;
+}
+
+// 1 when the game was started over ssh (Dropbear sets SSH_TTY for a session
+// with a terminal): it plays there rather than on the machine's display
+int dgt_wanted(void) { return getenv("SSH_TTY") != 0; }
+
+// 1 when the game plays in this terminal, 0 when there is none to play in
+int dgt_open(void) {
+    struct termios t;
+    int p;
+    uint32_t t0;
+    if (!isatty(0) || !isatty(1) || tcgetattr(0, &saved) < 0) return 0;
+    if ((p = M_CheckParmWithArgs("-termsize", 1)) && sscanf(myargv[p + 1], "%dx%d", &capc, &capr) != 2) { capc = 160; capr = 50; }
+    if ((p = M_CheckParmWithArgs("-termfps", 1)) && atoi(myargv[p + 1]) > 0) fpsms = 1000 / atoi(myargv[p + 1]);
+    if (M_CheckParm("-termpoint")) flags |= TF_POINT;
+    if ((p = M_CheckParmWithArgs("-termdebug", 1))) dbg = fopen(myargv[p + 1], "w");
+    t = saved;
+    t.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+    t.c_oflag &= ~OPOST;
+    t.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    t.c_cflag &= ~(CSIZE | PARENB);
+    t.c_cflag |= CS8;
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+    if (tcsetattr(0, TCSANOW, &t) < 0) return 0;
+    raw_on = 1;
+    on = 1;
+    atexit(dgt_close);
+    signal(SIGWINCH, onwinch);
+    signal(SIGTERM, onquit);
+    signal(SIGHUP, onquit);
+    signal(SIGINT, onquit);
+    termin_init(60);
+    termin_tap(37, 30);                 // a tap of Left or Right turns a tic's worth
+    termin_tap(39, 30);
+    size();
+    if (!termfb_init(1, cols, rows, flags)) { dgt_close(); return 0; }
+    // the alternate screen, and the questions: the kitty protocol, then the
+    // attributes every terminal answers; the mouse, in pixels if it can, and
+    // whether it can
+    out("\033[?1049h\033[?25l\033[?u\033[c\033[?1003h\033[?1006h\033[?1016h\033[?1016$p");
+    if (M_CheckParm("-termw32")) out("\033[?9001h");
+    t0 = plat_ms();
+    while (plat_ms() - t0 < 300) { pump(); usleep(10000); }
+    nosound();
+    return 1;
+}
+
+void dgt_frame(unsigned char *pixels, int *pal) {
+    fd_set w;
+    struct timeval tv;
+    uint32_t now;
+    if (quit) exit(0);
+    if (winch) { winch = 0; size(); termfb_resize(cols, rows); }
+    now = plat_ms();
+    if (now - last < (uint32_t)fpsms) return;
+    // a frame only when the terminal has room for one: dropped, never queued
+    FD_ZERO(&w); FD_SET(1, &w);
+    tv.tv_sec = 0; tv.tv_usec = 0;
+    if (select(2, 0, &w, 0, &tv) <= 0) return;
+    if (termfb_frame(pixels, 320, 200, pal) < 0) exit(0);    // the terminal has gone
+    last = now;
+}
+
+int dgt_key(int *pressed, unsigned char *key) {
+    if (quit) exit(0);
+    pump();
+    if (kh == kt) return 0;
+    *pressed = kq[kh] >> 8;
+    *key = kq[kh] & 255;
+    kh = (kh + 1) % KQ;
+    return 1;
+}

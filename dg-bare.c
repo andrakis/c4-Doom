@@ -51,3 +51,9 @@ int dg_win_key(int *code, int *down) {
 
 // grin closes the window when the program has ended
 void dg_win_close(void) {}
+
+// no terminal to play in here (dg-term.c is C4IX's and the gcc build's)
+int dgt_wanted(void) { return 0; }
+int dgt_open(void) { return 0; }
+void dgt_frame(unsigned char *pixels, int *pal) { (void)pixels; (void)pal; }
+int dgt_key(int *pressed, unsigned char *key) { (void)pressed; (void)key; return 0; }

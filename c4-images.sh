@@ -7,7 +7,8 @@ c4ix)
     # (c4ix.vfs.txt: /usr/games/doom)
     if ls .doom/*.c4o > /dev/null 2>&1 && [ -f $PB/lib/libc.c4s ]; then
         say "linking Doom for C4IX"
-        ./c4rlink32 .doom/*.c4o .doom/plat/dg-c4ix.c4o -l $PB/lib/libc.c4s -o $DISK/c4ix-doom.c4r > /dev/null
+        ./c4rlink32 .doom/*.c4o .doom/plat/dg-c4ix.c4o .doom/plat/dg-term.c4o .doom/plat/termfb.c4o .doom/plat/termin.c4o \
+            -l $PB/lib/libc.c4s -o $DISK/c4ix-doom.c4r > /dev/null
         if [ -f $GAMEDIR/data/doom1.wad ]; then cp $GAMEDIR/data/doom1.wad $DISK/doom1.wad; fi
     fi ;;
 bare)
