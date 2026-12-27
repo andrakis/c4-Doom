@@ -3,7 +3,8 @@
 // ~/gate/plans/plan-termgame.md); `doom` alone is the graphical game, over
 // ssh too. The frames go out
 // through c4's termfb (games/common/termfb.c) as 256-colour half blocks, the
-// cells that changed only; the keys and the mouse come in through c4's
+// cells that changed only -- or a console's 16 colours where that is what the
+// terminal has (dgt_colours, below); the keys and the mouse come in through c4's
 // termin (games/common/termin.c): exact where the terminal reports keys let
 // go (the kitty keyboard protocol; Windows Terminal's win32-input-mode with
 // -termw32), and guessed from auto-repeat where it does not.
@@ -24,6 +25,17 @@
 //   -termpoint            one sample a pixel (termfb's TF_POINT)
 //   -termw32              ask for win32-input-mode (Windows Terminal)
 //   -termdebug FILE       each key and mouse event Doom is given, with its ms (tests)
+//   -term16, -term256     the console's 16 colours, or 256, whatever TERM says
+//   -termcp437            the blocks as CP437's bytes, not UTF-8 (a terminal that
+//                         takes bytes as CP437; C4IX's console reads UTF-8 too)
+//
+// The colours: 256 where the terminal says so (TERM *256color*, *direct*,
+// *kitty*, or COLORTERM set) and for the rest of xterm's kin (xterm, screen,
+// tmux, rxvt, putty); 16 for a console: TERM linux, vt*, ansi, cons*, dumb or
+// none, and c4ix when nothing answers the attributes question (DA1). C4IX's
+// own text console (c4pc's vterm.h, a VGA's 80 x 25 cells: the PC's, a
+// hypervisor guest's) says TERM c4ix and answers nothing; C4IX's desktop
+// Terminal says c4ix too, but answers, and has 256 colours.
 //
 // C4IX's and the gcc build's platform (C4IX's libc and POSIX both have
 // termios, select, TIOCGWINSZ and signals); the bare machine and C4DOS have
@@ -58,6 +70,7 @@ enum { KQ = 64, IB = 512 };
 static struct termios saved;
 static int raw_on, on, cols, rows, capc = 160, capr = 50, fpsms = 28, flags;
 static int pix, lastx = 0 - 1, buttons;
+static int da;                          // the terminal answered DA1 (ESC [ c)
 static volatile int winch, quit;
 static int kq[KQ], kh, kt;
 static uint32_t last;
@@ -120,6 +133,7 @@ static int bit(int b) {
 
 static void handle(struct ti_ev *e) {
     int k;
+    if (e->type == TI_DA) { da = 1; return; }
     if (e->type == TI_KEY) {
         if (e->code == 3) { quit = 1; return; }
         if (e->code == 70) k = KEY_FIRE;            // F fires (Ctrl is no key on most terminals)
@@ -209,6 +223,23 @@ int dgt_wanted(void) {
     return !strcmp(n, "tdoom") || !strcmp(n, "tdoom.c4r");
 }
 
+// termfb's colours for this terminal (the comment at the top): TF_16, or 0
+// for 256; TF_CP437 with -termcp437
+static int dgt_colours(void) {
+    char *t, *ct;
+    int f;
+    f = M_CheckParm("-termcp437") ? TF_CP437 : 0;
+    if (M_CheckParm("-term16")) return f | TF_16;
+    if (M_CheckParm("-term256")) return f;
+    t = getenv("TERM");
+    ct = getenv("COLORTERM");
+    if (ct && *ct) return f;
+    if (!t || !*t || !strcmp(t, "dumb") || !strcmp(t, "ansi") || !strncmp(t, "linux", 5) ||
+        !strncmp(t, "vt", 2) || !strncmp(t, "cons", 4)) return strstr(t ? t : "", "256") ? f : f | TF_16;
+    if (!strcmp(t, "c4ix") && !da) return f | TF_16;
+    return f;
+}
+
 // 1 when the game plays in this terminal, 0 when there is none to play in
 int dgt_open(void) {
     struct termios t;
@@ -239,14 +270,18 @@ int dgt_open(void) {
     termin_tap(37, 30);                 // a tap of Left or Right turns a tic's worth
     termin_tap(39, 30);
     size();
-    if (!termfb_init(1, cols, rows, flags)) { dgt_close(); return 0; }
     // the alternate screen, and the questions: the kitty protocol, then the
-    // attributes every terminal answers; the mouse, in pixels if it can, and
-    // whether it can
+    // attributes every terminal but a console answers; the mouse, in pixels
+    // if it can, and whether it can
     out("\033[?1049h\033[?25l\033[?u\033[c\033[?1003h\033[?1006h\033[?1016h\033[?1016$p");
     if (M_CheckParm("-termw32")) out("\033[?9001h");
     t0 = plat_ms();
     while (plat_ms() - t0 < 300) { pump(); usleep(10000); }
+    // the colours, now that the answers are in (dgt_colours)
+    flags |= dgt_colours();
+    if (!termfb_init(1, cols, rows, flags)) { dgt_close(); return 0; }
+    if (dbg) { fprintf(dbg, "%u colours %d%s da %d\n", (unsigned)plat_ms(), flags & TF_16 ? 16 : 256,
+                       flags & TF_CP437 ? " cp437" : "", da); fflush(dbg); }
     nosound();
     return 1;
 }

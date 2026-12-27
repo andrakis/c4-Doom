@@ -50,12 +50,28 @@ left button fires and its right walks forward; F fires and E opens too.
 There is no sound.
 Ctrl-C quits, and the terminal is given back as it was.
 
+On a console it draws in the console's 16 colours. That covers C4IX's own
+text screen (the PC's, or a hypervisor guest's as Machines and hvweb show
+it), Linux's console and a VT. Doom takes it for one when TERM is `c4ix`
+and nothing answers the attributes question (DA1). C4IX's desktop Terminal
+says `c4ix` too, but answers, and has 256 colours. TERM `linux`, `vt*`,
+`ansi`, `cons*`, `dumb`, or no TERM at all, also count as a console.
+Anything else gets 256 colours: a TERM with `256color`, `direct` or
+`kitty` in it, a COLORTERM, and the rest of xterm's kin.
+
+A console has only the eight dark backgrounds, so a cell whose halves are
+both bright shows its bottom half darker. A frame there is about 1.2 KB
+against 8 KB at 256 colours. The blocks are still UTF-8, which C4IX's
+console reads as CP437's ▀, ▄ and █.
+
 | option | what |
 |---|---|
 | `-termsize COLSxROWS` | at most this much of the terminal (default 160x50) |
 | `-termfps N` | at most N frames a second (35) |
 | `-termpoint` | one sample a pixel, sharper and noisier |
 | `-termw32` | ask for win32-input-mode (Windows Terminal) |
+| `-term16`, `-term256` | the console's 16 colours, or 256, whatever TERM says |
+| `-termcp437` | the blocks as CP437's bytes (0xDF, 0xDC, 0xDB), not UTF-8 |
 | `-termdebug FILE` | each key and mouse event the game is given, with its time (tests) |
 
 Over ssh it plays about 33 frames a second at 80x25, and 20 to 32 at

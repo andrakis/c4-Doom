@@ -102,7 +102,10 @@ PHONY += test-doom
 # `doom -term` sends it to a terminal, on the gcc build at 80x25 and 160x50:
 # each stream played back by a small terminal (termfb-decode.mjs) and held,
 # frame by frame, to the cells termfb meant, and the frames' checksum the
-# same as without -term. Then `doom -term` itself (dg-term.c) in a pty, as a
+# same as without -term. At 80x25 the console's 16 colours too (-term16, and
+# -termcp437 its bytes): the stream decoded, and played on c4pc's own console
+# (src/c4pc/pc/vterm.h, through games/common/tests/termfb-vt.c), each frame's
+# cells its CP437 blocks in the VGA colours meant. Then `doom -term` itself (dg-term.c) in a pty, as a
 # terminal with X's repeat and as one with the kitty protocol (c4/termpty.py):
 # its key and mouse events, a resize, a stall, Ctrl-C and the terminal given
 # back. Under half a minute.
@@ -113,7 +116,12 @@ test-doom-term: doom-data doom-host
 	     | grep -E '^(timedemo|termfb)' > $$s.txt; cat $$s.txt; \
 	   grep -q '^timedemo: demo3: 2173 frames, checksum 01914fe7' $$s.txt || { echo "test-doom-term: $$s: the frames differ"; exit 1; }; \
 	   node ../games/common/tests/termfb-decode.mjs s.bin g.bin $${s%x*} $${s#*x} || exit 1; done
-	@cd .doom_term && python3 ../$(DOOM)/c4/termpty.py ../doom-host doom1.wad && python3 ../$(DOOM)/c4/termpty.py ../doom-host doom1.wad kitty
+	@cd .doom_term && gcc -O1 -Wall -I ../src/c4pc/pc -o termfb-vt ../games/common/tests/termfb-vt.c && for g in utf8 cp437; do \
+	   ../doom-host -iwad doom1.wad -timedemo demo3 -nosound -term -term16 $$([ $$g = cp437 ] && echo -termcp437) -termsize 80x25 \
+	     -termout s.bin -termgrid g.bin 2>/dev/null | grep -E '^(timedemo|termfb)' > 16$$g.txt; cat 16$$g.txt; \
+	   grep -q '^timedemo: demo3: 2173 frames, checksum 01914fe7' 16$$g.txt || { echo "test-doom-term: 16 colours, $$g: the frames differ"; exit 1; }; \
+	   node ../games/common/tests/termfb-decode.mjs s.bin g.bin 80 25 $$g || exit 1; ./termfb-vt s.bin g.bin 80 25 || exit 1; done
+	@cd .doom_term && TERM=xterm-256color python3 ../$(DOOM)/c4/termpty.py ../doom-host doom1.wad && TERM=xterm-256color python3 ../$(DOOM)/c4/termpty.py ../doom-host doom1.wad kitty
 	@rm -rf .doom_term
 	@echo "test-doom-term: OK"
 PHONY += test-doom-term

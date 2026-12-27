@@ -7,7 +7,8 @@
 // -termout FILE (else stdout), -termgrid FILE the cells each frame meant
 // (two bytes a cell, for the decoder test), -termraw FILE the frames
 // themselves (320x200 pixels and 256 palette words each, for
-// termfb-bench), -termpoint one sample a pixel. At the end a line of the
+// termfb-bench), -termpoint one sample a pixel, -term16 a console's 16
+// colours (TF_16), -termcp437 CP437's blocks (TF_CP437). At the end a line of the
 // frames' sizes (termfb_report). -term without -termout plays in this
 // terminal, as `doom -term` does on C4IX (dg-term.c).
 
@@ -61,7 +62,8 @@ void DG_Init() {
         perror(myargv[p + 1]);
         exit(1);
     }
-    if (!termfb_init(fd, tcols, trows, TF_STATS | (M_CheckParm("-termpoint") ? TF_POINT : 0))) {
+    if (!termfb_init(fd, tcols, trows, TF_STATS | (M_CheckParm("-termpoint") ? TF_POINT : 0) |
+                     (M_CheckParm("-term16") ? TF_16 : 0) | (M_CheckParm("-termcp437") ? TF_CP437 : 0))) {
         fprintf(stderr, "doom: termfb: no memory\n");
         exit(1);
     }
