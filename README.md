@@ -15,6 +15,7 @@ how Wolfenstein 3D, the port before it, was done; this one follows it.
 |---|---|---|
 | C4IX, the whole display | `doom`, or Go > Games > Doom; the desktop gives way until it ends (`include/display.h`) | `dg-gui.c`, `dg-c4ix.c` |
 | C4IX, a window | `doom -window` in a Terminal, whose window it plays in; also when a program that does not give way has the display. Several at once, each with `pin` on a CPU of its own (docs/c4ix-smp.md) | `dg-gui.c`, `dg-c4ix.c` |
+| C4IX, in a terminal | `tdoom` (or `doom -term`), over ssh or in the desktop's Terminal: the frames as text, 256-colour half blocks ("In a terminal", below) | `dg-gui.c`, `dg-term.c` |
 | C4DOS | `DOOM` at the `A:\>` prompt; the page's `?system=c4dos` | `dg-gui.c`, `dg-bare.c` |
 | grin, under C4DOS | Program Manager's Action Games > Doom, full screen; `DOOM` in File Manager or a DOS Prompt plays as that item says (`?system=c4dos` boots into grin) | `dg-gui.c`, `dg-bare.c` |
 | a grin window, under C4DOS | an item of Program Manager's whose Properties say "DOS program, in a window" | `dg-gui.c`, `dg-bare.c`, through grin's table (below) |
@@ -28,6 +29,38 @@ which seeks; the same name looked up from elsewhere can be the host's
 file, which does not. On the bare machine and under C4DOS the
 WAD is on the games' disk beside it (`src/c4bb/images/games`), read whole
 into memory when it opens (libc's `bare.c`).
+
+### In a terminal
+
+`tdoom` is the same program as `doom`, a second name for it in
+`/usr/games/bin` (a link to `/usr/games/doom/doom.c4r`). Started under
+that name it plays in the terminal it was started from, as `doom -term`
+does: over ssh (`ssh -t root@HOST tdoom`), or in C4IX's own Terminal.
+`doom` alone is the graphical game, over ssh too, where it says so.
+
+The frames go out through c4's `games/common/termfb.c` as 256-colour half
+blocks (two pixels a cell), only the cells that changed, at most 35 a second
+and only as fast as the terminal takes them; the bottom row is a text HUD
+(health, armour, ammo, keys, the level, the frames a second). Keys and the
+mouse come in through `games/common/termin.c`: exactly where the terminal
+reports keys let go (the kitty keyboard protocol: kitty, WezTerm, Ghostty,
+foot; Windows Terminal's win32-input-mode with `-termw32`), guessed from
+auto-repeat elsewhere (tmux, PuTTY, xterm). Moving the mouse turns, its
+left button fires and its right walks forward; F fires and E opens too.
+There is no sound.
+Ctrl-C quits, and the terminal is given back as it was.
+
+| option | what |
+|---|---|
+| `-termsize COLSxROWS` | at most this much of the terminal (default 160x50) |
+| `-termfps N` | at most N frames a second (35) |
+| `-termpoint` | one sample a pixel, sharper and noisier |
+| `-termw32` | ask for win32-input-mode (Windows Terminal) |
+| `-termdebug FILE` | each key and mouse event the game is given, with its time (tests) |
+
+Over ssh it plays about 33 frames a second at 80x25, and 20 to 32 at
+160x50 and 200x60 depending on the machine (helios
+`~/gate/plans/plan-termgame.md`).
 
 Under grin, C4DOS's Windows 3.1-style shell (c4's `docs/grin-plan.md`,
 3.6), the display is grin's, and grin publishes a table in C4DOS's slot

@@ -3,6 +3,9 @@
 # Uploads put in /home/doom or /home (doom -home), one entry each: a
 # missing one says so, and names those that are there
 #@app Games/Doom|Shareware|doom
+# tdoom: the same program, in the terminal it is started from (-term, dg-term.c),
+# a second name in /usr/games/bin
+#@name tdoom doom
 #@app Games/Doom|Your files: The Ultimate Doom|doom -home -iwad doom.wad
 #@app Games/Doom|Your files: Doom II|doom -home -iwad doom2.wad
 #@app Games/Doom|Your files: Final Doom: TNT Evilution|doom -home -iwad tnt.wad

@@ -7,7 +7,7 @@
 // down, the 4:3 shape a VGA monitor gave them. On C4IX, with -window or
 // when a program that does not give way has the display, they go to the
 // Terminal window the game was started from instead (dg-c4ix.c); with -term,
-// or over ssh, as text in the terminal itself (dg-term.c). Keys come from the
+// or started as tdoom, as text in the terminal itself (dg-term.c). Keys come from the
 // display's event ring, as Doom's own key codes (doomkeys.h): Ctrl fires,
 // Space opens, Alt strafes and Shift runs, as the original's defaults
 // have it. Time is the machine's (TIME); a sleep is a USLP, which on C4IX
@@ -63,18 +63,19 @@ static int dg_window(void) {
 
 void DG_Init() {
     int t;
-    // -term, or started over ssh: in the terminal (dg-term.c), unless a window
-    // is asked for
-    t = M_CheckParm("-term") || M_CheckParm("--term");
-    if (t || (dgt_wanted() && !M_CheckParm("-window") && !M_CheckParm("--window"))) {
+    // -term, or started as tdoom: in the terminal (dg-term.c). doom alone is
+    // the graphical game, over ssh too, where it says what plays here
+    t = M_CheckParm("-term") || M_CheckParm("--term") || dgt_wanted();
+    if (t) {
         if ((term = dgt_open())) return;
-        if (t) { printf("doom: -term: there is no terminal here\n"); exit(1); }
+        printf("doom: -term: there is no terminal here\n");
+        exit(1);
     }
+    if (getenv("SSH_TTY")) printf("doom: playing on this machine's display; tdoom plays in this terminal\n");
     if (M_CheckParm("-timedemo") && !M_CheckParm("-show") && !M_CheckParm("--show")) return;
     if ((M_CheckParm("-window") || M_CheckParm("--window")) && dg_window()) return;
     if (!gui_present()) {
-        if ((term = dgt_open())) return;
-        printf("doom: this machine has no display\n");
+        printf("doom: this machine has no display (tdoom plays in a terminal)\n");
         return;
     }
     if (!dg_take()) {

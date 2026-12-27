@@ -1,5 +1,7 @@
-// dg-term.c -- Doom in a terminal: `doom -term`, and by itself when it is
-// started over ssh (helios ~/gate/plans/plan-termgame.md). The frames go out
+// dg-term.c -- Doom in a terminal: `tdoom` (the same program under its own
+// name in /usr/games/bin), or `doom -term` (helios
+// ~/gate/plans/plan-termgame.md); `doom` alone is the graphical game, over
+// ssh too. The frames go out
 // through c4's termfb (games/common/termfb.c) as 256-colour half blocks, the
 // cells that changed only; the keys and the mouse come in through c4's
 // termin (games/common/termin.c): exact where the terminal reports keys let
@@ -198,9 +200,14 @@ static void nosound(void) {
     myargc = i;
 }
 
-// 1 when the game was started over ssh (Dropbear sets SSH_TTY for a session
-// with a terminal): it plays there rather than on the machine's display
-int dgt_wanted(void) { return getenv("SSH_TTY") != 0; }
+// 1 when the game was started as tdoom (its name in /usr/games/bin, a link
+// to doom.c4r; argv[0], a path or not, with or without .c4r): it plays in
+// the terminal, as -term
+int dgt_wanted(void) {
+    char *n;
+    n = M_GetExecutableName();
+    return !strcmp(n, "tdoom") || !strcmp(n, "tdoom.c4r");
+}
 
 // 1 when the game plays in this terminal, 0 when there is none to play in
 int dgt_open(void) {
