@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <c4games.h>     // c4_gamedir: a user's saves in ~/.local/share/games (plan-nonroot NR9)
 #include "doomgeneric.h"
 #include "doomkeys.h"
 #include "m_argv.h"
@@ -139,11 +140,10 @@ void plat_sleep(uint32_t ms) { if (ms) __c4_usleep(ms * 1000); }
 // there is a RAM file, which seeks, where the same name looked up from
 // elsewhere can be the host's file of it, which does not. On the bare
 // machine and under C4DOS there is only the one directory, and the chdir
-// fails.
-#define DOOM_HOME "/usr/games/doom"
-
+// fails. Anyone but root keeps them in ~/.local/share/games/doom (c4_gamedir:
+// the WAD linked from /usr/games/doom, so it is the same RAM file).
 int main(int argc, char **argv) {
-    chdir(DOOM_HOME);
+    chdir(c4_gamedir("doom"));
     doomgeneric_Create(argc, argv);
     for (;;) doomgeneric_Tick();
     return 0;
